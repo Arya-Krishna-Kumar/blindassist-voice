@@ -1,0 +1,982 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BlindAssist Voice Interface</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            margin: 0;
+            padding: 20px;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            color: white;
+        }
+        .container {
+            text-align: center;
+            background: rgba(255, 255, 255, 0.1);
+            padding: 40px;
+            border-radius: 20px;
+            backdrop-filter: blur(10px);
+            box-shadow: 0 8px 32px 0 rgba(31, 38, 135, 0.37);
+            border: 1px solid rgba(255, 255, 255, 0.18);
+            max-width: 600px;
+            width: 100%;
+        }
+        h1 {
+            margin-bottom: 30px;
+            font-size: 2.5em;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.3);
+        }
+        .mic-button {
+            width: 120px;
+            height: 120px;
+            border-radius: 50%;
+            border: none;
+            background: linear-gradient(145deg, #ff6b6b, #ee5a24);
+            color: white;
+            font-size: 2em;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            margin: 20px;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.3);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .mic-button:hover {
+            transform: translateY(-3px);
+            box-shadow: 0 15px 35px rgba(0,0,0,0.4);
+        }
+        .mic-button.listening {
+            background: linear-gradient(145deg, #00d2ff, #3a7bd5);
+            animation: pulse 1.5s infinite;
+        }
+        
+        .camera-button {
+            width: 80px;
+            height: 80px;
+            border-radius: 50%;
+            border: none;
+            background: linear-gradient(145deg, #4CAF50, #45a049);
+            color: white;
+            font-size: 1.5em;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            margin: 10px;
+            box-shadow: 0 8px 25px rgba(0,0,0,0.3);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        
+        .camera-button:hover {
+            transform: translateY(-3px);
+            box-shadow: 0 15px 35px rgba(0,0,0,0.4);
+        }
+        
+        .camera-button.capturing {
+            background: linear-gradient(145deg, #ff9800, #f57c00);
+            animation: pulse 1.5s infinite;
+        }
+        @keyframes pulse {
+            0% { transform: scale(1); }
+            50% { transform: scale(1.1); }
+            100% { transform: scale(1); }
+        }
+        .status {
+            margin: 20px 0;
+            font-size: 1.2em;
+            min-height: 30px;
+        }
+        .transcript {
+            background: rgba(255, 255, 255, 0.2);
+            padding: 15px;
+            border-radius: 10px;
+            margin: 20px 0;
+            min-height: 50px;
+            font-style: italic;
+        }
+        .response {
+            background: rgba(0, 255, 0, 0.2);
+            padding: 15px;
+            border-radius: 10px;
+            margin: 20px 0;
+            min-height: 50px;
+            border-left: 4px solid #00ff00;
+        }
+        .error {
+            background: rgba(255, 0, 0, 0.2);
+            padding: 15px;
+            border-radius: 10px;
+            margin: 20px 0;
+            border-left: 4px solid #ff0000;
+        }
+        .city-input {
+            padding: 10px;
+            border: none;
+            border-radius: 5px;
+            margin: 10px;
+            font-size: 1em;
+            width: 200px;
+        }
+    </style>
+    <script src="https://unpkg.com/compromise"></script>
+</head>
+<body>
+    <div class="container">
+        <h1>🎤 BlindAssist Voice Interface</h1>
+        
+        <button id="micButton" class="mic-button" onclick="toggleListening()" aria-label="Microphone">
+            🎤
+        </button>
+        
+        <button id="cameraButton" class="camera-button" onclick="captureImage()" aria-label="Camera">
+            📷
+        </button>
+        
+        <div id="status" class="status">Click the microphone to start listening</div>
+        
+        <div id="transcript" class="transcript">
+            Your speech will appear here...
+        </div>
+        
+        <div id="response" class="response" style="display: none;">
+            Assistant response will appear here...
+        </div>
+        
+        <div id="error" class="error" style="display: none;">
+            Errors will appear here...
+        </div>
+        
+        <div style="margin-top: 30px;">
+            <h3>Quick Commands:</h3>
+            <p>"weather" + city name | "navigation" + origin & destination | "food" | "clothing" | "description" | "read"</p>
+        </div>
+
+        <div style="margin-top: 20px;">
+            <h3>Type a command (for testing without speaking):</h3>
+            <input id="typedCommand" type="text" class="city-input" placeholder="e.g., weather in London" />
+            <button id="sendCommandBtn" class="camera-button" aria-label="Send typed command" style="width: auto; height: 40px; border-radius: 8px; font-size: 1em;">Send</button>
+        </div>
+    </div>
+
+    <script>
+        let recognition;
+        let isListening = false;
+        let speechSynthesis = window.speechSynthesis;
+        let currentCity = '';
+        let ttsReady = false;
+        let pendingSpeak = null;
+        let isActivated = false; // Track if "Google" wake word has been detected
+        let currentGPSLocation = null; // Store current GPS location
+        let gpsTrackingId = null; // Store GPS tracking ID
+        
+        // Intent configuration
+        const INTENTS_CONFIG = {
+            text_extraction: { keywords: ["text", "read text", "extract text"], camera: true, endpoint: "/read", description: "Extract text from an image" },
+            scene_description: { keywords: ["scene", "describe scene", "describe", "what's in the image", "description"], camera: true, endpoint: "/scene", description: "Describe the scene in an image" },
+            food_recognition: { keywords: ["food", "identify food", "what food"], camera: true, endpoint: "/food", description: "Identify food in an image" },
+            clothing_recognition: { keywords: ["clothing", "clothes", "identify clothing"], camera: true, endpoint: "/clothing", description: "Identify clothing in an image" },
+            face_recognition: { keywords: ["face", "recognize face", "who is this"], camera: true, description: "Recognize faces in an image" },
+            weather: { keywords: ["weather", "forecast", "temperature", "what's the temperature", "how hot", "how cold", "what's weather", "tell me the weather"], camera: false, description: "Get weather information for a city", requires_city: true },
+            navigation: { keywords: ["navigate", "directions", "guide me", "get directions", "go to", "route me", "take me to", "navigate me", "guide me to", "get me to", "walking directions", "how do i get to"], camera: false, description: "Get walking directions using GPS or specified locations", requires_origin_destination: false },
+            obstacle_detection: { keywords: ["obstacle", "path tracking", "detect obstacles", "guide path", "avoid obstacles"], camera: true, description: "Detect obstacles in an image or video frame and provide guidance" }
+        };
+
+        // Initialize speech recognition
+        if ('webkitSpeechRecognition' in window) {
+            recognition = new webkitSpeechRecognition();
+        } else if ('SpeechRecognition' in window) {
+            recognition = new SpeechRecognition();
+        } else {
+            document.getElementById('error').style.display = 'block';
+            document.getElementById('error').textContent = 'Speech recognition not supported in this browser';
+        }
+
+        if (recognition) {
+            recognition.continuous = true;
+            recognition.interimResults = true;
+            recognition.lang = 'en-US';
+
+            recognition.onstart = function() {
+                isListening = true;
+                document.getElementById('micButton').classList.add('listening');
+                document.getElementById('status').textContent = 'Listening... Speak now!';
+                hideMessages();
+            };
+
+            recognition.onresult = function(event) {
+                let finalTranscript = '';
+                let interimTranscript = '';
+
+                for (let i = event.resultIndex; i < event.results.length; i++) {
+                    const transcript = event.results[i][0].transcript;
+                    if (event.results[i].isFinal) {
+                        finalTranscript += transcript;
+                    } else {
+                        interimTranscript += transcript;
+                    }
+                }
+
+                document.getElementById('transcript').textContent = 
+                    finalTranscript + (interimTranscript ? ' (' + interimTranscript + ')' : '');
+
+                if (finalTranscript.trim()) {
+                    processCommand(finalTranscript.trim());
+                }
+            };
+
+            recognition.onerror = function(event) {
+                // Ignore errors that are expected during normal operation
+                // Keep listening on no-speech; do not announce an error or stop
+                if (event.error === 'no-speech') {
+                    document.getElementById('status').textContent = 'No speech detected. Still listening...';
+                    return;
+                }
+                // 'aborted' fires when we programmatically stop recognition (e.g., before speaking)
+                if (event.error === 'aborted') {
+                    // Do nothing; onend/onstart flow will handle resume
+                    return;
+                }
+                if (event.error === 'audio-capture') {
+                    showError('Microphone not available. Please allow mic access.');
+                    stopListening();
+                    return;
+                }
+                if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
+                    showError('Microphone permission denied. Please enable access in your browser.');
+                    stopListening();
+                    return;
+                }
+                // Other errors: show message, but avoid forcing restarts here
+                showError('Speech recognition error: ' + event.error);
+            };
+
+            recognition.onend = function() {
+                // If we're in listening mode, automatically restart recognition
+                if (isListening) {
+                    setTimeout(() => {
+                        try { recognition.start(); } catch (e) {}
+                    }, 400);
+                } else {
+                    stopListening();
+                }
+            };
+        }
+
+        function toggleListening() {
+            if (isListening) {
+                stopListening();
+            } else {
+                startListening();
+            }
+        }
+
+        function startListening() {
+            if (recognition) {
+                isListening = true;
+                try { recognition.start(); } catch (e) {}
+                // Ensure TTS is unblocked and ready after a user action
+                try { if (speechSynthesis.paused) speechSynthesis.resume(); } catch (e) {}
+                markTTSReady();
+                // If something was queued before voices were ready, speak it; otherwise confirm listening
+                setTimeout(() => {
+                    if (pendingSpeak) {
+                        const text = pendingSpeak;
+                        pendingSpeak = null;
+                        speak(text);
+                    } else {
+                        // Provide audible confirmation once when user starts listening
+                        speak('Listening. You can speak now.');
+                    }
+                }, 120);
+            }
+        }
+
+        function stopListening() {
+            isListening = false;
+            document.getElementById('micButton').classList.remove('listening');
+            document.getElementById('status').textContent = 'Click the microphone to start listening';
+            
+            // Stop GPS tracking if active
+            if (gpsTrackingId) {
+                navigator.geolocation.clearWatch(gpsTrackingId);
+                gpsTrackingId = null;
+            }
+            
+            if (recognition) {
+                try { recognition.stop(); } catch (e) {}
+            }
+        }
+
+        function hideMessages() {
+            document.getElementById('response').style.display = 'none';
+            document.getElementById('error').style.display = 'none';
+        }
+
+        function showResponse(text) {
+            document.getElementById('response').style.display = 'block';
+            document.getElementById('response').textContent = text;
+            speak(text);
+        }
+
+        function showError(text) {
+            document.getElementById('error').style.display = 'block';
+            document.getElementById('error').textContent = text;
+            speak(text);
+        }
+
+        function speak(text) {
+            try {
+                // Ensure TTS subsystem is ready
+                if (!ttsReady) {
+                    // Queue until voices are ready or user interaction occurs
+                    pendingSpeak = text;
+                    try { speechSynthesis.getVoices(); } catch (e) {}
+                    return;
+                }
+                if (speechSynthesis.paused) { speechSynthesis.resume(); }
+                // Stop any ongoing speech
+                speechSynthesis.cancel();
+
+                // Pause speech recognition while speaking to avoid feedback
+                if (recognition && isListening) {
+                    try { recognition.stop(); } catch (e) {}
+                }
+
+                const utterance = new SpeechSynthesisUtterance(text);
+                utterance.rate = 0.9;
+                utterance.pitch = 1;
+                utterance.volume = 1;
+
+                // Prefer a default English voice if available
+                const voices = speechSynthesis.getVoices();
+                const preferred = voices.find(v => v.lang && v.lang.toLowerCase().startsWith('en')) || voices[0];
+                if (preferred) utterance.voice = preferred;
+
+                utterance.onend = function() {
+                    // Resume listening after speaking
+                    if (isListening) {
+                        setTimeout(() => {
+                            try { recognition.start(); } catch (e) {}
+                        }, 500);
+                    }
+                };
+
+                // Some browsers need a resume tick just before speaking
+                if (speechSynthesis.paused) {
+                    speechSynthesis.resume();
+                }
+                speechSynthesis.speak(utterance);
+            } catch (e) {
+                // As a fallback, show the text
+                document.getElementById('response').style.display = 'block';
+                document.getElementById('response').textContent = text;
+            }
+        }
+
+        // Mark TTS ready once voices load or user interacts
+        function markTTSReady() {
+            if (ttsReady) return;
+            ttsReady = true;
+            if (pendingSpeak) {
+                const text = pendingSpeak;
+                pendingSpeak = null;
+                // speak after a short tick to allow engine to settle
+                setTimeout(() => speak(text), 100);
+            }
+        }
+        if ('onvoiceschanged' in speechSynthesis) {
+            speechSynthesis.onvoiceschanged = function() {
+                try { speechSynthesis.getVoices(); } catch (e) {}
+                markTTSReady();
+            };
+        } else {
+            // Some browsers populate voices immediately
+            setTimeout(() => {
+                try { speechSynthesis.getVoices(); } catch (e) {}
+                markTTSReady();
+            }, 500);
+        }
+        ['click','keydown','touchstart'].forEach(evt => {
+            window.addEventListener(evt, () => {
+                try { if (speechSynthesis.paused) speechSynthesis.resume(); } catch (e) {}
+                markTTSReady();
+            }, { once: true, passive: true });
+        });
+
+        async function processCommand(command) {
+            let cmd = command.toLowerCase();
+            document.getElementById('status').textContent = 'Processing: ' + command;
+            
+            // Check for wake word "Google"
+            if (!isActivated && cmd.includes('google')) {
+                isActivated = true;
+                const afterWake = stripWakeWords(cmd).trim();
+                if (afterWake.length > 0) {
+                    // Immediately process the remainder of the command without greeting
+                    cmd = afterWake;
+                } else {
+                    // Pure wake phrase → give a short prompt and wait for next command
+                    speak('Yes?. What can I help you with?');
+                    return;
+                }
+            }
+            
+            // If not activated and no "Google" detected, ignore the command
+            if (!isActivated) {
+                return;
+            }
+            
+            // Check for stop commands
+            if (isStopCommand(cmd)) {
+                isActivated = false;
+                
+                // Stop GPS tracking if active
+                if (gpsTrackingId) {
+                    navigator.geolocation.clearWatch(gpsTrackingId);
+                    gpsTrackingId = null;
+                    speak("GPS tracking stopped.");
+                }
+                
+                speak("Call me again when you need me. Goodbye!");
+                setTimeout(() => {
+                    stopListening();
+                }, 2000);
+                return;
+            }
+            
+            try {
+                const intent = detectIntent(cmd);
+                if (!intent) {
+                    // Allow greeting to trigger help text
+                    if (cmd.includes('hello') || cmd.includes('hi')) {
+                        showResponse("Tell me what you need. You can ask things like: 'what's the weather in London', 'guide me to the station', 'describe this', 'identify my clothing', 'read this text'.");
+                        return;
+                    }
+                    // Otherwise ignore
+                    return;
+                }
+
+                if (intent === 'weather') {
+                    await handleWeather(cmd);
+                    return;
+                }
+                if (intent === 'navigation') {
+                    await handleNavigation(cmd);
+                    return;
+                }
+                // Camera-based intents
+                const config = INTENTS_CONFIG[intent];
+                if (config && config.camera) {
+                    lastCommand = intent;
+                    showResponse(getCapturePrompt(intent));
+                    await captureImage();
+                    return;
+                }
+            } catch (error) {
+                showError('Error processing command: ' + error.message);
+            }
+        }
+
+        // Allow testing by typing commands instead of speaking
+        function sendTypedCommand() {
+            const input = document.getElementById('typedCommand');
+            const value = (input.value || '').trim();
+            if (!value) return;
+            // Show the typed text as transcript and process it
+            document.getElementById('transcript').textContent = value;
+            processCommand(value);
+            input.value = '';
+        }
+        (function wireTypedCommandUI(){
+            const btn = document.getElementById('sendCommandBtn');
+            const input = document.getElementById('typedCommand');
+            if (btn) btn.addEventListener('click', sendTypedCommand);
+            if (input) input.addEventListener('keydown', function(e){
+                if (e.key === 'Enter') {
+                    e.preventDefault();
+                    sendTypedCommand();
+                }
+            });
+        })();
+
+        function detectIntent(cmd) {
+            // prioritize explicit intents based on order in INTENTS_CONFIG
+            for (const [key, cfg] of Object.entries(INTENTS_CONFIG)) {
+                for (const k of cfg.keywords) {
+                    if (cmd.includes(k)) return key;
+                }
+            }
+            return null;
+        }
+
+        function getCapturePrompt(intent) {
+            switch (intent) {
+                case 'food_recognition': return 'Capturing an image for food identification.';
+                case 'clothing_recognition': return 'Capturing an image for clothing analysis.';
+                case 'scene_description': return 'Capturing an image for scene description.';
+                case 'text_extraction': return 'Capturing an image for text reading.';
+                default: return 'Capturing an image.';
+            }
+        }
+
+        async function handleWeather(command) {
+            // Assuming 'compromise' is included via an external script tag in the page head
+            let city = '';
+            try {
+                if (window && window.nlp) {
+                    const doc = window.nlp(command.toLowerCase());
+                    city = (doc && doc.places) ? doc.places().out('text').trim() : '';
+                }
+            } catch (e) {
+                city = '';
+            }
+            
+            if (!city) {
+                // Fallback: remove common words if NLP fails to detect a place
+                city = command.toLowerCase()
+                    .replace(/\b(weather|what's|whats|the|in|like|for|at|today|tomorrow|temperature|temp|degrees|degree|how|is|it)\b/g, '')
+                    .replace(/\s+/g, ' ')
+                    .trim();
+            }
+            
+            if (!city) {
+                showResponse("Which city's weather would you like to know? Please say the city name.");
+                city = await listenForCity();
+                if (!city) {
+                    showError("I didn't catch the city name. Please try again.");
+                    return;
+                }
+            }
+
+            try {
+                const response = await fetch(`http://localhost:8000/weather?city=${encodeURIComponent(city)}`);
+                const data = await response.json();
+                
+                if (response.ok) {
+                    showResponse(data.result);
+                } else {
+                    showError(data.detail || 'Failed to get weather information');
+                }
+            } catch (error) {
+                showError('Network error: Make sure the server is running on localhost:8000');
+            }
+        }
+
+        async function handleNavigation(command) {
+            // Extract destination from command if provided
+            let destination = extractDestinationFromCommand(command);
+            
+            if (!destination) {
+                showResponse("Where do you want to go? Please say the destination address.");
+                destination = await listenForAddress("destination");
+                if (!destination) {
+                    showError("I didn't catch the destination address. Please try again.");
+                    return;
+                }
+            }
+            
+            // Clean up the destination if it still contains common words
+            if (destination && isCommonWord(destination.trim())) {
+                showError("Please provide a more specific destination address.");
+                return;
+            }
+
+            // Try to get real GPS location first
+            let hasGPS = false;
+            try {
+                showResponse("Getting your current location...");
+                currentGPSLocation = await getCurrentGPSLocation();
+                hasGPS = !!currentGPSLocation;
+                if (hasGPS) speak("GPS location obtained. Starting navigation.");
+            } catch (error) {
+                console.log("GPS not available in browser");
+            }
+
+            // If no GPS, ask for origin explicitly once
+            let query = `http://localhost:8000/navigate?destination=${encodeURIComponent(destination)}`;
+            if (!hasGPS) {
+                showResponse("I couldn't get your current location. Please say your starting address.");
+                const origin = await listenForAddress("origin");
+                if (!origin) {
+                    showError("I didn't catch the starting address. Please try again.");
+                    return;
+                }
+                query = `http://localhost:8000/navigate?origin=${encodeURIComponent(origin)}&destination=${encodeURIComponent(destination)}`;
+            }
+
+            try {
+                const response = await fetch(query);
+                const data = await response.json();
+                if (response.ok) {
+                    showResponse(data.result);
+                    
+                    // Start live GPS tracking if we have GPS location
+                    if (hasGPS && currentGPSLocation) {
+                        speak("Starting live GPS tracking. I'll guide you to your destination.");
+                        
+                        // Stop any existing tracking
+                        if (gpsTrackingId) {
+                            navigator.geolocation.clearWatch(gpsTrackingId);
+                        }
+                        
+                        // Start new tracking
+                        gpsTrackingId = startLiveTracking({
+                            name: destination,
+                            coords: currentGPSLocation
+                        });
+                    }
+                } else {
+                    if (data.detail && data.detail.includes("No route found")) {
+                        showError(`I couldn't find directions to "${destination}". Please try a more specific address or location.`);
+                    } else {
+                        showError(data.detail || 'Failed to get navigation directions');
+                    }
+                }
+            } catch (error) {
+                showError('Network error: Make sure the server is running on localhost:8000');
+            }
+        }
+
+        function extractDestinationFromCommand(command) {
+            // Try to use NLP to extract places first
+            let destination = null;
+            
+            if (window && window.nlp) {
+                try {
+                    const doc = window.nlp(command.toLowerCase());
+                    const places = doc.places().out('text');
+                    if (places && places.trim()) {
+                        destination = places.trim();
+                        console.log("NLP detected destination:", destination);
+                    }
+                } catch (e) {
+                    console.log("NLP failed, using fallback method");
+                }
+            }
+            
+            // Fallback: Remove navigation keywords and common words
+            if (!destination) {
+                destination = command.toLowerCase()
+                    .replace(/\b(navigate|directions|guide me|get directions|go to|route me|take me to|from|to|i want you to|please|can you|help me|get me|walking|walk|drive|driving|me|from|so and so|place|places|navigate me|guide me to|get me to|how do i get to|want|you|to|navigate|me)\b/g, '')
+                    .replace(/\s+/g, ' ')
+                    .trim();
+            }
+            
+            // If we have a meaningful destination (more than 3 characters and not just common words)
+            if (destination && destination.length > 3 && !isCommonWord(destination)) {
+                return destination;
+            }
+            
+            return null;
+        }
+
+        function isCommonWord(word) {
+            const commonWords = ['the', 'a', 'an', 'and', 'or', 'but', 'in', 'on', 'at', 'to', 'for', 'of', 'with', 'by', 'from', 'up', 'down', 'out', 'off', 'over', 'under', 'again', 'further', 'then', 'once', 'here', 'there', 'when', 'where', 'why', 'how', 'all', 'any', 'both', 'each', 'few', 'more', 'most', 'other', 'some', 'such', 'no', 'nor', 'not', 'only', 'own', 'same', 'so', 'than', 'too', 'very', 'can', 'will', 'just', 'should', 'now'];
+            return commonWords.includes(word.toLowerCase());
+        }
+
+        // Strip wake words like "google", "hey google", "ok google" from the beginning
+        function stripWakeWords(text) {
+            // Normalize spaces
+            let t = (text || '').toLowerCase().trim();
+            // Common wake phrases
+            const patterns = [
+                /^hey\s+google[,\s]*/,
+                /^ok\s+google[,\s]*/,
+                /^okay\s+google[,\s]*/,
+                /^google[,\s]*/
+            ];
+            for (const p of patterns) {
+                if (p.test(t)) {
+                    return t.replace(p, '').trim();
+                }
+            }
+            return t;
+        }
+
+        // GPS-based location tracking
+        function getCurrentGPSLocation() {
+            return new Promise((resolve, reject) => {
+                if (!navigator.geolocation) {
+                    reject(new Error('Geolocation is not supported by this browser'));
+                    return;
+                }
+
+                navigator.geolocation.getCurrentPosition(
+                    (position) => {
+                        const coords = {
+                            latitude: position.coords.latitude,
+                            longitude: position.coords.longitude,
+                            accuracy: position.coords.accuracy
+                        };
+                        console.log('GPS Location obtained:', coords);
+                        resolve(coords);
+                    },
+                    (error) => {
+                        console.error('GPS Error:', error);
+                        reject(error);
+                    },
+                    {
+                        enableHighAccuracy: true,
+                        timeout: 10000,
+                        maximumAge: 60000
+                    }
+                );
+            });
+        }
+
+        // Start live GPS tracking
+        function startLiveTracking(destination) {
+            if (!navigator.geolocation) {
+                showError('GPS is not supported in this browser');
+                return;
+            }
+
+            const watchId = navigator.geolocation.watchPosition(
+                (position) => {
+                    const coords = {
+                        latitude: position.coords.latitude,
+                        longitude: position.coords.longitude,
+                        accuracy: position.coords.accuracy
+                    };
+                    
+                    // Update current location for navigation
+                    currentGPSLocation = coords;
+                    
+                    // You can add real-time navigation updates here
+                    console.log('Live GPS Update:', coords);
+                    
+                    // Optional: Provide distance updates
+                    if (destination && destination.coords) {
+                        const distance = calculateDistance(
+                            coords.latitude, coords.longitude,
+                            destination.coords.latitude, destination.coords.longitude
+                        );
+                        
+                        if (distance < 0.1) { // Less than 100 meters
+                            speak("You are very close to your destination!");
+                        } else if (distance < 0.5) { // Less than 500 meters
+                            speak(`You are ${Math.round(distance * 1000)} meters away from your destination`);
+                        }
+                    }
+                },
+                (error) => {
+                    console.error('GPS Tracking Error:', error);
+                },
+                {
+                    enableHighAccuracy: true,
+                    timeout: 10000,
+                    maximumAge: 5000
+                }
+            );
+
+            return watchId;
+        }
+
+        // Calculate distance between two points
+        function calculateDistance(lat1, lon1, lat2, lon2) {
+            const R = 6371; // Earth's radius in kilometers
+            const dLat = (lat2 - lat1) * Math.PI / 180;
+            const dLon = (lon2 - lon1) * Math.PI / 180;
+            const a = Math.sin(dLat/2) * Math.sin(dLat/2) +
+                     Math.cos(lat1 * Math.PI / 180) * Math.cos(lat2 * Math.PI / 180) *
+                     Math.sin(dLon/2) * Math.sin(dLon/2);
+            const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+            return R * c;
+        }
+
+        function isStopCommand(command) {
+            const stopWords = ["stop", "exit", "quit", "goodbye", "bye", "turn off", "shutdown", "end", "terminate"];
+            return stopWords.some(word => command.includes(word));
+        }
+
+        // Helper function to listen for city name
+        async function listenForCity() {
+            return new Promise((resolve) => {
+                let cityRecognizer = new (window.webkitSpeechRecognition || window.SpeechRecognition)();
+                cityRecognizer.lang = 'en-US';
+                cityRecognizer.maxAlternatives = 1;
+                let hasResult = false;
+                
+                cityRecognizer.onresult = function(event) {
+                    const city = event.results[0][0].transcript.trim();
+                    hasResult = true;
+                    cityRecognizer.stop();
+                    resolve(city);
+                };
+                
+                cityRecognizer.onerror = function() {
+                    resolve(null);
+                };
+                
+                cityRecognizer.onend = function() {
+                    if (!hasResult) resolve(null);
+                };
+                
+                cityRecognizer.start();
+                
+                // Timeout after 10 seconds
+                setTimeout(() => {
+                    cityRecognizer.stop();
+                    if (!hasResult) resolve(null);
+                }, 10000);
+            });
+        }
+
+        // Helper function to listen for address
+        async function listenForAddress(type) {
+            return new Promise((resolve) => {
+                let addressRecognizer = new (window.webkitSpeechRecognition || window.SpeechRecognition)();
+                addressRecognizer.lang = 'en-US';
+                addressRecognizer.maxAlternatives = 1;
+                addressRecognizer.continuous = true; // Keep listening until stopped
+                let hasResult = false;
+
+                addressRecognizer.onresult = function(event) {
+                    const address = event.results[0][0].transcript.trim();
+                    hasResult = true;
+                    addressRecognizer.stop(); // Stop once we have a result
+                    resolve(address);
+                };
+
+                addressRecognizer.onerror = function(event) {
+                    console.error('Speech recognition error:', event.error);
+                    resolve(null);
+                };
+
+                addressRecognizer.onend = function() {
+                    if (!hasResult) {
+                        resolve(null);
+                    }
+                };
+
+                addressRecognizer.start();
+
+                setTimeout(() => {
+                    addressRecognizer.stop();
+                    if (!hasResult) {
+                        resolve(null);
+                    }
+                }, 20000);
+            });
+        }
+
+        // Camera functionality
+        let currentImage = null;
+        let lastCommand = null;
+        
+        async function captureImage() {
+            const cameraButton = document.getElementById('cameraButton');
+            cameraButton.classList.add('capturing');
+            cameraButton.textContent = '📸';
+            
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+                const video = document.createElement('video');
+                video.srcObject = stream;
+                video.play();
+                
+                // Wait for video to be ready
+                await new Promise(resolve => {
+                    video.addEventListener('loadeddata', resolve, { once: true });
+                });
+                
+                // Create canvas and capture image
+                const canvas = document.createElement('canvas');
+                canvas.width = video.videoWidth;
+                canvas.height = video.videoHeight;
+                const ctx = canvas.getContext('2d');
+                ctx.drawImage(video, 0, 0);
+                
+                // Stop video stream
+                stream.getTracks().forEach(track => track.stop());
+                
+                // Convert to blob
+                canvas.toBlob(async (blob) => {
+                    currentImage = blob;
+                    
+                    // Process based on last command
+                    if (lastCommand) {
+                        await processImageWithCommand(lastCommand);
+                    } else {
+                        showResponse("Image captured! Now say what you want me to do with it: food, clothing, scene, or read.");
+                    }
+                    
+                    cameraButton.classList.remove('capturing');
+                    cameraButton.textContent = '📷';
+                }, 'image/jpeg');
+                
+            } catch (error) {
+                showError('Camera access denied or not available. Please allow camera permissions.');
+                cameraButton.classList.remove('capturing');
+                cameraButton.textContent = '📷';
+            }
+        }
+        
+        async function processImageWithCommand(command) {
+            if (!currentImage) {
+                showError('No image captured. Please take a photo first.');
+                return;
+            }
+            
+            const formData = new FormData();
+            formData.append('file', currentImage, 'capture.jpg');
+            
+            try {
+                let endpoint = '';
+                // command here is actually the intent key
+                if (command === 'food_recognition') {
+                    endpoint = '/food';
+                } else if (command === 'clothing_recognition') {
+                    endpoint = '/clothing';
+                } else if (command === 'scene_description') {
+                    endpoint = '/scene';
+                } else if (command === 'text_extraction') {
+                    endpoint = '/read';
+                }
+                
+                if (endpoint) {
+                    const response = await fetch(`http://localhost:8000${endpoint}`, {
+                        method: 'POST',
+                        body: formData
+                    });
+                    
+                    const data = await response.json();
+                    
+                    if (response.ok) {
+                        showResponse(data.result);
+                    } else {
+                        showError(data.detail || 'Failed to process image');
+                    }
+                }
+                
+                // Clear the image after processing
+                currentImage = null;
+                lastCommand = null;
+                
+            } catch (error) {
+                showError('Network error: Make sure the server is running on localhost:8000');
+            }
+        }
+        
+        // (Removed duplicate processCommand block)
+
+        // Initial greeting
+        window.onload = function() {
+            // Auto-start continuous listening
+            if (recognition) {
+                startListening();
+            }
+            speak("BlindAssist Voice Interface is ready. You can start speaking now.");
+        };
+    </script>
+</body>
+</html>

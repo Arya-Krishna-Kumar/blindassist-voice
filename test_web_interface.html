@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Test Navigation</title>
+</head>
+<body>
+    <h1>Test Navigation Interface</h1>
+    <button onclick="testNavigation()">Test Navigation</button>
+    <button onclick="testStopCommand()">Test Stop Command</button>
+    <div id="result"></div>
+
+    <script>
+        async function testNavigation() {
+            try {
+                const response = await fetch('http://localhost:8000/navigate?destination=Hyderabad Central Mall');
+                const data = await response.json();
+                document.getElementById('result').innerHTML = `<p><strong>Navigation Result:</strong> ${data.result}</p>`;
+            } catch (error) {
+                document.getElementById('result').innerHTML = `<p><strong>Error:</strong> ${error.message}</p>`;
+            }
+        }
+
+        function testStopCommand() {
+            // Simulate the stop command processing
+            const command = "stop";
+            const cmd = command.toLowerCase();
+            
+            const stopWords = ["stop", "exit", "quit", "goodbye", "bye", "turn off", "shutdown", "end", "terminate"];
+            const isStop = stopWords.some(word => cmd.includes(word));
+            
+            if (isStop) {
+                document.getElementById('result').innerHTML = `<p><strong>Stop Command Detected:</strong> Would say "Call me again when you need me. Goodbye!"</p>`;
+            } else {
+                document.getElementById('result').innerHTML = `<p><strong>Not a stop command</strong></p>`;
+            }
+        }
+    </script>
+</body>
+</html>
